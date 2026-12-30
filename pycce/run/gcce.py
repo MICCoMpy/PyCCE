@@ -278,10 +278,11 @@ class gCCE(RunObject):
             if rotation is not None:
                 full_u = np.matmul(rotation, full_u)
 
-                if p.bath_names is not None:
-                    ps_counter += 1
-                    self.get_hamiltonian_variable_bath_state(ps_counter)
-                    u = simple_propagator(delays, self.hamiltonian)
+            # Pulse can change the mean field of the bath spins outside the cluster without rotating the cluster itself
+            if p.bath_names is not None:
+                ps_counter += 1
+                self.get_hamiltonian_variable_bath_state(ps_counter)
+                u = simple_propagator(delays, self.hamiltonian)
 
             full_u = np.matmul(u, full_u)
 
@@ -337,9 +338,10 @@ class gCCE(RunObject):
             if rotation is not None:
                 full_u = np.matmul(rotation, full_u)
 
-                if p.bath_names is not None:
-                    ps_counter += 1
-                    self.get_hamiltonian_variable_bath_state(ps_counter)
+            # Pulse can change the mean field of the bath spins outside the cluster without rotating the cluster itself
+            if p.bath_names is not None:
+                ps_counter += 1
+                self.get_hamiltonian_variable_bath_state(ps_counter)
 
         which = np.isclose(self.timespace, times)
 
