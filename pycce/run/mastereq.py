@@ -369,10 +369,12 @@ class LindbladgCCE(gCCE):
             if rotation is not None:
                 full_u = np.matmul(rotation, full_u)
 
-                if p.bath_names is not None:
-                    ps_counter += 1
-                    self.get_hamiltonian_variable_bath_state(ps_counter)
-                    u = simple_incoherent_propagator(delays, self.superoperator)
+            # Pulse can change the mean field of the bath spins outside the cluster without rotating the cluster itself
+            if p.bath_names is not None:
+                ps_counter += 1
+                self.get_hamiltonian_variable_bath_state(ps_counter)
+                self.get_superoperator()
+                u = simple_incoherent_propagator(delays, self.superoperator)
 
             full_u = np.matmul(u, full_u)
 
@@ -439,9 +441,11 @@ class LindbladgCCE(gCCE):
             if rotation is not None:
                 full_u = np.matmul(rotation, full_u)
 
-                if p.bath_names is not None:
-                    ps_counter += 1
-                    self.get_hamiltonian_variable_bath_state(ps_counter)
+            # Pulse can change the mean field of the bath spins outside the cluster without rotating the cluster itself
+            if p.bath_names is not None:
+                ps_counter += 1
+                self.get_hamiltonian_variable_bath_state(ps_counter)
+                self.get_superoperator()
 
         which = np.isclose(self.timespace, times)
 
@@ -460,7 +464,8 @@ class LindbladgCCE(gCCE):
 
     def compute_result(self):
 
-        self.get_superoperator()
+        if self.projected_states is None:  # Otherwise superoperator depends on the mean field after each pulse
+            self.get_superoperator()
 
         dimensions = shorten_dimensions(self.base_hamiltonian.dimensions, self.center.size)
 
