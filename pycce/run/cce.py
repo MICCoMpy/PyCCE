@@ -3,6 +3,7 @@ from pycce.constants import PI2
 from pycce.h.functions import projected_addition
 from pycce.h.total import bath_hamiltonian
 from pycce.run.base import RunObject, simple_propagator, generate_initial_state
+from pycce.run.pulses import Sequence
 
 
 def _rotmul(rotation, u, **kwargs):
@@ -169,9 +170,30 @@ class CCE(RunObject):
         self.use_pulses = False
         """bool: True if use full ``Sequence``. False if use only number of pulses."""
 
+        self.mean_field = False
+        """bool: True if the qubit levels include the Overhauser field of the sampled bath state. Then each cluster
+        only adds the deviation of its hyperfine field from this mean field."""
+        self.overhauser = None
+        """ndarray with shape (nbath, ncenters): zz-components of the hyperfine tensors of all bath spins."""
+        self.reference_field = None
+        """ndarray with shape (ncenters, x): Overhauser field at each central spin from all bath spins
+        after each of the control pulses, involving bath spins. First column is included in the qubit levels."""
+        self.level_energies = None
+        """dict: Energy shifts of the alpha (``True``) and beta (``False``) qubit levels from the mean field."""
+        self._empty_cluster = False
+        self.zero_cluster = None
+        """ndarray with shape (n,): Phase factor of the qubit in the mean field of all bath spins (zero order CCE)."""
+
         super().__init__(*args, **kwargs)
 
     def preprocess(self):
+        energies = None
+
+        if self.bath.state.any():
+            # Energies without mean field define the rotating frame, which is the same for all bath states.
+            self.center.generate_states(self.magnetic_field)
+            energies = self._expectation_energies()
+
         super().preprocess()
         self.initial_pulses = self.pulses
         """ Sequence: Sequence object, containing series of pulses, applied to the system."""
@@ -216,8 +238,86 @@ class CCE(RunObject):
             self.key_alpha = np.ones(len(self.center), dtype=bool)
             self.key_beta = np.zeros(len(self.center), dtype=bool)
 
+        self._generate_mean_field(energies)
+
+    def _expectation_energies(self):
+        hamiltonian = self.center.hamiltonian.data
+        return [(state.conj() @ hamiltonian @ state).real for state in (self.center.alpha, self.center.beta)]
+
+    def _generate_mean_field(self, bare_energies):
+        r"""
+        Prepare the zero order term of the expansion around the mean field.
+
+        When bath states are given, the qubit levels are the eigenstates of the central spin Hamiltonian with the
+        Overhauser field :math:`h` of **all** bath spins. The energy of the level :math:`\ket{\alpha}` with the
+        hyperfine field operator :math:`X` of the cluster is then expanded around :math:`h`:
+
+        .. math::
+
+            E_\alpha(h) + \braket{\alpha|\hat S_z|\alpha}(X - \braket{X}) +
+            \sum_{j \neq \alpha}\frac{|\braket{\alpha|\hat S_z|j}|^2}{E_\alpha - E_j}(X - \braket{X})^2.
+
+        The first term does not depend on the cluster and is accounted for once, in ``.zero_cluster``.
+        The others are computed for each cluster in ``._proj_ham``.
+
+        Args:
+            bare_energies (list): Energies of the alpha and beta states without the mean field.
+        """
+        self.zero_cluster = None
+
+        separate_flips = self.use_pulses and any(p.which is not None for p in self.pulses)
+        same_levels = np.all(self.key_alpha) and not np.any(self.key_beta)
+        self.mean_field = bool(self.has_states and same_levels and not separate_flips)
+
+        if not self.mean_field:
+            return
+
+        self.overhauser = self.bath.A[..., 2, 2].real.reshape(self.bath.size, len(self.center))
+        projections = self.bath.proj[:, np.newaxis] if self.projected_states is None else self.projected_states
+        self.reference_field = self.overhauser.T @ projections
+
+        if self.second_order:
+            energies = self.center.energy_alpha, self.center.energy_beta
+        else:
+            energies = self._expectation_energies()
+
+        self.level_energies = {key: np.real(e - b) for key, e, b in zip((True, False), energies, bare_energies)}
+
+        # Emulate kernel to obtain delays
+        self.cluster = self.bath[:1]
+        self.base_hamiltonian = self.generate_hamiltonian()
+        if isinstance(self.pulses, Sequence):
+            self.generate_pulses()
+            self.rotations = [None] * len(self.pulses)
+
+        self._empty_cluster = True
+        unitary_0, unitary_1 = self.propagators()
+        self._empty_cluster = False
+
+        self.zero_cluster = unitary_0[:, 0, 0] * unitary_1[:, 0, 0].conj()
+        self.cluster = None
+        self.base_hamiltonian = None
+
+    def _mean_field_shift(self, state, index):
+        # Shift of the level from the change of the mean field due to the pulses on the bath spins.
+        change = self.reference_field[:, index] - self.reference_field[:, 0]
+        shift = 0.0
+
+        for i, center in enumerate(self.center):
+            shift += center.get_projections(state)[2].real * change[i]
+
+            if self.second_order:
+                others = self.center.energies != self.center.get_energy(state)
+                elements = np.abs(center.get_projections_all(state)[others, 2] * change[i]) ** 2
+                shift += (elements / (self.center.get_energy(state) - self.center.energies[others])).sum()
+
+        return shift
+
     def postprocess(self):
         super().postprocess()
+
+        if self.zero_cluster is not None:
+            self.result = self.zero_cluster * self.result
         self.h = None
         pass
 
@@ -276,7 +376,7 @@ class CCE(RunObject):
                 rightside = unitary_1 @ dm
                 leftside = unitary_0 @ dm
 
-                coherence_function = np.einsum("ki,ki->k", leftside.conj(), rightside)
+                coherence_function = np.einsum("ki,ki->k", leftside, rightside.conj())
                 if self.store_states:
                     self.cluster_evolved_states = leftside, rightside
 
@@ -304,13 +404,38 @@ class CCE(RunObject):
         return self._delays()
 
     def _proj_ham(self, index=0, alpha=True, beta=False):
+        alpha, beta = (_same_level(key) for key in (alpha, beta))
+
+        if self._empty_cluster:
+            return [
+                np.array([[self.level_energies[key] + self._mean_field_shift(key, index)]], dtype=np.complex128)
+                for key in (alpha, beta)
+            ]
+
         self.get_hamiltonian_variable_bath_state(index)
+        vectors = self.base_hamiltonian.vectors
 
-        ha = self.hamiltonian + projected_addition(self.base_hamiltonian.vectors, self.cluster, self.center, alpha)
+        if not self.mean_field:
+            return [self.hamiltonian + projected_addition(vectors, self.cluster, self.center, key) for key in (alpha, beta)]
 
-        hb = self.hamiltonian + projected_addition(self.base_hamiltonian.vectors, self.cluster, self.center, beta)
+        # Mean field, included in the levels, minus the field of the spins outside the cluster at the moment.
+        # If the states of the outside spins did not change, this is the mean field of the cluster itself.
+        field = self.reference_field[:, 0].copy()
 
-        return ha, hb
+        if self.cluster_indexes is not None:
+            projections = self.bath.proj if self.projected_states is None else self.projected_states[:, index]
+            outside = np.ones(self.bath.size, dtype=bool)
+            outside[self.cluster_indexes] = False
+            field -= projections[outside] @ self.overhauser[outside]
+
+        identity = np.eye(vectors.shape[-1])
+
+        return [
+            self.hamiltonian
+            + projected_addition(vectors, self.cluster, self.center, key, mean_field=field)
+            - self._mean_field_shift(key, index) * identity
+            for key in (alpha, beta)
+        ]
 
     def _no_pulses(self):
         ha, hb = self._proj_ham()
@@ -445,6 +570,15 @@ class CCE(RunObject):
             )
 
         return unitary_0, unitary_1
+
+
+def _same_level(key):
+    # Single bool if all central spins are in the same (alpha or beta) level.
+    if np.all(key):
+        return True
+    if not np.any(key):
+        return False
+    return key
 
 
 def _gen_key(p, key_alpha, key_beta):

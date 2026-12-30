@@ -267,7 +267,7 @@ def bath_interactions_extended_imap(nspin, ivectors):
 
 
 @jit(cache=True, nopython=True)
-def bath_mediated(hyperfines, ivectors, energy_state, energies, projections):
+def bath_mediated(hyperfines, ivectors, energy_state, energies, projections, mean_field=0.0):
     r"""
     Compute all hyperfine-mediated interactions between bath spins.
 
@@ -285,11 +285,15 @@ def bath_mediated(hyperfines, ivectors, energy_state, energies, projections):
 
             where  :math:`\ket{i}` are different states of the central spin.
 
+        mean_field (float): Overhauser field along z-axis which is already included in the ``energies`` and
+            ``projections`` and should be subtracted from the hyperfine field of the bath spins. Default is 0.
+
     Returns:
         ndarray with shape (n, n): Hyperfine-mediated interactions.
 
     """
     mediated = np.zeros(ivectors[0, 0].shape, dtype=np.complex128)
+    identity = np.eye(ivectors.shape[-1], dtype=np.complex128)
 
     others_mask = energies != energy_state
     energies = energies[others_mask]
@@ -302,6 +306,10 @@ def bath_mediated(hyperfines, ivectors, energy_state, energies, projections):
         for hf, ivec in zip(hyperfines, ivectors):
             element_ij += conditional_hyperfine(hf, ivec, s_ij)
             element_ji += conditional_hyperfine(hf, ivec, s_ij.conj())
+
+        element_ij -= mean_field * s_ij[2] * identity
+        element_ji -= mean_field * np.conj(s_ij[2]) * identity
+
         mediated += element_ij @ element_ji / (energy_state - energy_j)
 
     return mediated
@@ -488,9 +496,10 @@ def overhauser_from_tensors(vec, tensors, projected_state):
     return (tensors[:, 2, 2] * projected_state).sum() * vec[2]
 
 
-def projected_addition(vectors, bath, center, state):
+def projected_addition(vectors, bath, center, state, mean_field=None):
     r"""
-    Compute the first order addition of the interactions with the cental spin to the cluster Hamiltonian.
+    Compute the addition of the interactions with the central spin to the cluster Hamiltonian. Includes first order terms
+    and, if ``center.generate_projections`` was called with ``second_order=True``, second order terms.
 
     Args:
         vectors (array-like): Array of expanded spin vectors, each with shape (3, n, n).
@@ -498,12 +507,20 @@ def projected_addition(vectors, bath, center, state):
         center (CenterArray): Array of central spins.
         state (str, bool, or array-like): Identificator of the qubit spin. ``'alpha'`` or ``True``
             for :math:`\ket{0}` state, ``'beta'`` of ``False`` for :math:`\ket{1}` state.
+        mean_field (ndarray with shape (ncenters,)): Overhauser field along z-axis at each central spin,
+            which is already included in the central spin states and is subtracted from the hyperfine field of ``bath``.
+            Default is None (nothing is subtracted).
 
     Returns:
         ndarray with shape (n, n): Addition to the Hamiltonian.
     """
     ncenters = len(center)
     addition = 0
+
+    if mean_field is None:
+        mean_field = np.zeros(ncenters)
+
+    identity = np.eye(vectors[0].shape[-1])
 
     for ivec, n in zip(vectors, bath):
         try:
@@ -529,6 +546,14 @@ def projected_addition(vectors, bath, center, state):
                 projections = c.get_projections(s)
                 addition += conditional_hyperfine(hf, ivec, projections)
 
+    try:
+        states = list(state)
+    except TypeError:
+        states = [state] * ncenters
+
+    for c, s, field in zip(center, states, mean_field):
+        addition -= c.get_projections(s)[2] * field * identity
+
     energy = center.get_energy(state)
 
     if energy is not None:
@@ -540,7 +565,7 @@ def projected_addition(vectors, bath, center, state):
 
             projections_state_all = c.get_projections_all(state)
 
-            addition += bath_mediated(hf, vectors, energy, center.energies, projections_state_all)
+            addition += bath_mediated(hf, vectors, energy, center.energies, projections_state_all, mean_field[i])
 
     return addition
 
