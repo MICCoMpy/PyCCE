@@ -900,6 +900,9 @@ class CenterArray(Center, collections.abc.Sequence):
         """
         self._check_states()
 
+        alpha = self.alpha
+        beta = self.beta
+
         if second_order:
 
             ai = _close_state_index(self.alpha, self.eigenvectors, level_confidence=level_confidence)
@@ -929,8 +932,8 @@ class CenterArray(Center, collections.abc.Sequence):
             self.projections_alpha_all = None
             self.projections_beta_all = None
 
-        self.projections_alpha = np.array(generate_projections(self.alpha, spins=self.s))
-        self.projections_beta = np.array(generate_projections(self.beta, spins=self.s))
+        self.projections_alpha = np.array(generate_projections(alpha, spins=self.s))
+        self.projections_beta = np.array(generate_projections(beta, spins=self.s))
 
         for i, center in enumerate(self):
             center.projections_alpha = self.projections_alpha[i]

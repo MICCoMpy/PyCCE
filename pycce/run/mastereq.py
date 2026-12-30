@@ -2,7 +2,7 @@ import numpy as np
 import scipy
 from pycce.bath.map import process_key_operator, process_key_dissipator
 from pycce.constants import PI2
-from pycce.h import total_hamiltonian, projected_addition
+from pycce.h import total_hamiltonian
 from pycce.run.base import generate_initial_state
 from pycce.utilities import shorten_dimensions, outer, expand
 from pycce.run.gcce import gCCE, rotation_propagator
@@ -568,11 +568,7 @@ class LindbladCCE(CCE):
         Returns:
 
         """
-        self.get_hamiltonian_variable_bath_state(index)
-
-        ha = self.hamiltonian + projected_addition(self.base_hamiltonian.vectors, self.cluster, self.center, alpha)
-
-        hb = self.hamiltonian + projected_addition(self.base_hamiltonian.vectors, self.cluster, self.center, beta)
+        ha, hb = self._proj_ham(index=index, alpha=alpha, beta=beta)
 
         addition = incoherent_superoperator(self.cluster, self.base_hamiltonian.dimensions)
         if self.cluster.linmap:

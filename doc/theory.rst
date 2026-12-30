@@ -172,6 +172,31 @@ Where :math:`\ket{\alpha} = \ket{0}, \ket{1}` and :math:`\ket{\beta} = \ket{1}, 
 :math:`t=\sum_i{t_i}` is the total evolution time.
 In sequences with odd number of pulses `N`, the leftmost propagator is the exponent of :math:`\hat H_C^{(\beta)}`.
 
+When the calculations are performed for the given (e.g. randomly sampled) pure states of the bath spins,
+the qubit levels :math:`\ket{\alpha}` and their energies :math:`E_\alpha` are the ones of the central spin Hamiltonian
+which includes the mean field of all bath spins :math:`h=\sum_i A^{zz}_i \langle \hat I^z_i \rangle`. The interaction of
+the cluster with the central spin is then written in terms of the deviation from this mean field:
+
+.. math::
+
+    \delta \hat{\mathbf{V}}_C = \sum_{i \in C} \mathbf{A}_i \hat{\mathbf{I}}_i
+                               - \mathbf{e}_z \sum_{i \in C} A^{zz}_i \langle \hat I^z_i \rangle
+
+.. math::
+
+    \hat H_C^{(\alpha)} = \hat H_C + \bra{\alpha}\hat{\mathbf{S}}\ket{\alpha} \delta \hat{\mathbf{V}}_C
+      + \sum_{j \neq \alpha} \frac{(\bra{\alpha}\hat{\mathbf{S}}\ket{j} \delta \hat{\mathbf{V}}_C)
+                                (\bra{j}\hat{\mathbf{S}}\ket{\alpha} \delta \hat{\mathbf{V}}_C)}{E_\alpha - E_j}
+
+Where the last term is included if ``second_order=True``, and :math:`\hat H_C` contains the interactions of the cluster
+spins with the magnetic field, with each other, and with the mean field of the bath spins outside of the cluster.
+Without the subtraction, the effect of the cluster on the qubit levels would be counted twice.
+
+The energies :math:`E_0` and :math:`E_1` depend on the bath state, but not on the cluster. They enter as the zero order
+contribution :math:`\tilde L_{\{0\}}(t)`, which for FID is equal to
+:math:`e^{-\frac{i}{\hbar} (\Delta E_0 - \Delta E_1) t}`, where :math:`\Delta E_\alpha` is the shift of the qubit level by
+the mean field. It cancels out in the sequences that completely refocus static noise, such as Hahn echo.
+
 Generalized CCE
 ...............
 

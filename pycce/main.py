@@ -176,13 +176,12 @@ _args = r"""
                 all eigenstates of the central spin and chose the one with fidelity higher than ``level_confidence``.
                 If such state is not found, raises an error.
 
-                .. warning::
+                .. note::
 
-                    Second order corrections are not implemented as mean field.
-
-                    I.e., setting ``second_order=True``
-                    and ``nbstates != 0`` leads to the calculation, when mean field effect is accounted only from
-                    dipolar interactions within the bath.
+                    If bath states are given (e.g. ``nbstates != 0``), the qubit levels include the Overhauser field
+                    of all bath spins, and each cluster only adds the deviation of its hyperfine field
+                    from this mean field. The phase, acquired by the qubit due to the mean field, is accounted for once
+                    for each bath state.
 
                 Default is **False**.
 
