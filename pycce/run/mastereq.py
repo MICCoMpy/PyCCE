@@ -23,6 +23,7 @@ def simple_incoherent_propagator(timespace, lindbladian):
             of density matrix.
     """
     L = lindbladian * PI2
+    timespace = np.atleast_1d(timespace)
 
     # Non-Hermitian L, eig + inv faster than expm
     try:
@@ -387,17 +388,13 @@ class LindbladgCCE(gCCE):
         Returns:
             ndarray with shape (n*n,n*n): matrix representation of the propagation superoperator.
         """
-        evalues, evec = np.linalg.eigh(self.superoperator * PI2)
         rotations = [op_to_supop(rot, rot.conj().T) if rot is not None else None for rot in self.rotations]
         full_u = np.eye(self.superoperator.shape[0], dtype=np.complex128)
         times = 0
         for delay, rotation in zip(self.delays, rotations):
             times += delay
 
-            eigexp = np.exp(np.outer(delay, evalues), dtype=np.complex128)
-
-            u = np.matmul(np.einsum("ij,kj->kij", evec, eigexp, dtype=np.complex128), evec.conj().T)
-
+            u = simple_incoherent_propagator(delay, self.superoperator)
             full_u = np.matmul(u, full_u)
 
             if rotation is not None:
@@ -654,44 +651,35 @@ class LindbladCCE(CCE):
         self.get_superoperator(alpha=key_alpha, beta=key_beta, index=ps_counter)
         rotations = [op_to_supop(rot, rot.conj().T) if rot is not None else None for rot in self.rotations]
 
-        eval01, evec01 = np.linalg.eigh(self.superoperator * PI2)
+        superoperators = {(tuple(key_alpha), tuple(key_beta)): self.superoperator}
 
-        # for timesteps, rotation in zip(pulses.delays, pulses.rotations):
-        eval_evec = {(tuple(key_alpha), tuple(key_beta)): (eval01, evec01)}
-
-        nonunitary = None
+        nonunitary = np.eye(self.superoperator.shape[0], dtype=np.complex128)
 
         for p, delay, rotation in zip(self.pulses, self.delays, rotations):
             if np.any(delay):
-                eigen_exp = np.exp(-1j * np.outer(delay, eval01), dtype=np.complex128)
-                u01 = np.matmul(np.einsum("...ij,...j->...ij", evec01, eigen_exp, dtype=np.complex128), evec01.conj().T)
-
                 times += delay
+                nonunitary = np.matmul(simple_incoherent_propagator(delay, self.superoperator), nonunitary)
 
-                nonunitary = _rotmul(rotation, u01) if nonunitary is None else np.matmul(u01, _rotmul(rotation, nonunitary))
-            else:
-                nonunitary = _rotmul(rotation, nonunitary)
+            # Pulse is applied after the delay
+            nonunitary = _rotmul(rotation, nonunitary)
 
             if p.bath_names is not None:
                 ps_counter += 1
-                eval_evec.clear()
+                superoperators.clear()
 
             key_alpha, key_beta = _gen_key(p, key_alpha, key_beta)
 
             try:
-                eval01, evec01 = eval_evec[(tuple(key_alpha), tuple(key_beta))]
+                self.superoperator = superoperators[(tuple(key_alpha), tuple(key_beta))]
             except KeyError:
                 self.get_superoperator(alpha=key_alpha, beta=key_beta, index=ps_counter)
-                eval01, evec01 = np.linalg.eigh(self.superoperator * PI2)
 
-                eval_evec[(tuple(key_alpha), tuple(key_beta))] = eval01, evec01
+                superoperators[(tuple(key_alpha), tuple(key_beta))] = self.superoperator
 
         which = np.isclose(self.timespace, times)
         if ((self.timespace - times)[~which] >= 0).all():
 
-            eigen_exp = np.exp(-1j * np.outer(self.timespace - times, eval01), dtype=np.complex128)
-            u01 = np.matmul(np.einsum("...ij,...j->...ij", evec01, eigen_exp, dtype=np.complex128), evec01.conj().T)
-
+            u01 = simple_incoherent_propagator(self.timespace - times, self.superoperator)
             nonunitary = np.matmul(u01, nonunitary)
 
         elif not which.all():

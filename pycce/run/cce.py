@@ -387,8 +387,8 @@ class CCE(RunObject):
         eval_evec[tuple(key_alpha)] = eval0, evec0
         eval_evec[tuple(key_beta)] = eval1, evec1
 
-        unitary_0 = None
-        unitary_1 = None
+        unitary_0 = np.eye(ha.shape[0], dtype=np.complex128)
+        unitary_1 = np.eye(hb.shape[0], dtype=np.complex128)
         ps_counter = 0
         for p, delay, rotation in zip(self.pulses, self.delays, self.rotations):
             if np.any(delay):
@@ -402,11 +402,12 @@ class CCE(RunObject):
 
                 times += delay
 
-                unitary_0 = _rotmul(rotation, u0) if unitary_0 is None else np.matmul(u0, _rotmul(rotation, unitary_0))
-                unitary_1 = _rotmul(rotation, u1) if unitary_1 is None else np.matmul(u1, _rotmul(rotation, unitary_1))
-            else:
-                unitary_0 = _rotmul(rotation, unitary_0)
-                unitary_1 = _rotmul(rotation, unitary_1)
+                unitary_0 = np.matmul(u0, unitary_0)
+                unitary_1 = np.matmul(u1, unitary_1)
+
+            # Pulse is applied after the delay
+            unitary_0 = _rotmul(rotation, unitary_0)
+            unitary_1 = _rotmul(rotation, unitary_1)
 
             if p.bath_names is not None:
                 ps_counter += 1
